@@ -62,6 +62,7 @@ pub use libhermes_sys::{
 };
 
 use std::marker::PhantomData;
+use std::os::raw::c_char;
 
 use libhermes_sys::*;
 
@@ -310,7 +311,7 @@ impl Runtime {
                 self.raw,
                 code.as_ptr(),
                 code.len(),
-                url.as_ptr() as *const i8,
+                url.as_ptr() as *const c_char,
                 url.len(),
             )
         };
@@ -401,7 +402,7 @@ impl Runtime {
                 code.len(),
                 source_map.as_ptr(),
                 source_map.len(),
-                url.as_ptr() as *const i8,
+                url.as_ptr() as *const c_char,
                 url.len(),
             )
         };
@@ -416,7 +417,7 @@ impl Runtime {
                 self.raw,
                 code.as_ptr(),
                 code.len(),
-                url.as_ptr() as *const i8,
+                url.as_ptr() as *const c_char,
                 url.len(),
             )
         };
@@ -438,7 +439,7 @@ impl Runtime {
     pub fn description(&self) -> String {
         let mut buf = vec![0u8; 256];
         let len = unsafe {
-            hermes__Runtime__Description(self.raw, buf.as_mut_ptr() as *mut i8, buf.len())
+            hermes__Runtime__Description(self.raw, buf.as_mut_ptr() as *mut c_char, buf.len())
         };
         buf.truncate(len);
         String::from_utf8_lossy(&buf).into_owned()

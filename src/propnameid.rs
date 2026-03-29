@@ -1,4 +1,5 @@
 use std::marker::PhantomData;
+use std::os::raw::c_char;
 
 use libhermes_sys::*;
 
@@ -27,7 +28,7 @@ impl<'rt> PropNameId<'rt> {
 
     /// Create a property name from an ASCII string.
     pub fn from_ascii(rt: &'rt Runtime, s: &str) -> Self {
-        let pv = unsafe { hermes__PropNameID__ForAscii(rt.raw, s.as_ptr() as *const i8, s.len()) };
+        let pv = unsafe { hermes__PropNameID__ForAscii(rt.raw, s.as_ptr() as *const c_char, s.len()) };
         PropNameId {
             pv,
             rt: rt.raw,
@@ -64,7 +65,7 @@ impl<'rt> PropNameId<'rt> {
         }
         let mut buf = vec![0u8; needed];
         unsafe {
-            hermes__PropNameID__ToUtf8(self.rt, self.pv, buf.as_mut_ptr() as *mut i8, buf.len());
+            hermes__PropNameID__ToUtf8(self.rt, self.pv, buf.as_mut_ptr() as *mut c_char, buf.len());
         }
         String::from_utf8(buf).map_err(|e| crate::error::Error::RuntimeError(e.to_string()))
     }

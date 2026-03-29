@@ -1,4 +1,5 @@
 use std::marker::PhantomData;
+use std::os::raw::c_char;
 
 use libhermes_sys::*;
 
@@ -17,7 +18,7 @@ pub(crate) fn pv_to_rust_string(rt: *mut HermesRt, pv: *const std::ffi::c_void) 
     }
     let mut buf = vec![0u8; needed];
     unsafe {
-        hermes__String__ToUtf8(rt, pv, buf.as_mut_ptr() as *mut i8, buf.len());
+        hermes__String__ToUtf8(rt, pv, buf.as_mut_ptr() as *mut c_char, buf.len());
     }
     String::from_utf8(buf).map_err(|e| Error::RuntimeError(e.to_string()))
 }
@@ -31,7 +32,7 @@ pub(crate) fn pv_to_rust_string_lossy(rt: *mut HermesRt, pv: *const std::ffi::c_
     }
     let mut buf = vec![0u8; needed];
     unsafe {
-        hermes__String__ToUtf8(rt, pv, buf.as_mut_ptr() as *mut i8, buf.len());
+        hermes__String__ToUtf8(rt, pv, buf.as_mut_ptr() as *mut c_char, buf.len());
     }
     String::from_utf8_lossy(&buf).into_owned()
 }
@@ -60,7 +61,7 @@ impl<'rt> JsString<'rt> {
     /// to be pure ASCII.
     pub fn from_ascii(rt: &'rt Runtime, s: &str) -> Self {
         let pv =
-            unsafe { hermes__String__CreateFromAscii(rt.raw, s.as_ptr() as *const i8, s.len()) };
+            unsafe { hermes__String__CreateFromAscii(rt.raw, s.as_ptr() as *const c_char, s.len()) };
         JsString {
             pv,
             rt: rt.raw,

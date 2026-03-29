@@ -9,9 +9,6 @@ license = "MIT"
 categories = ["api-bindings"]
 keywords = ["javascript", "hermes", "v8", "jsc", "spidermonkey"]
 
-[workspace]
-members = ["libhermes-sys", "rusty_hermes_macros"]
-
 [dependencies]
 libhermes-sys = { path = "libhermes-sys", version = "0.4.0" }
 rusty_hermes_macros = { path = "rusty_hermes_macros", version = "0.1.0" }
