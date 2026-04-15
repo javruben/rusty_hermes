@@ -428,6 +428,28 @@ impl Runtime {
         Ok(PreparedJavaScript { raw })
     }
 
+    /// Evaluate Hermes bytecode (.hbc) or source code passed as raw bytes.
+    /// Hermes auto-detects bytecode via the HBC magic header.
+    pub fn eval_bytes(&self, bytes: &[u8], url: &str) -> Result<Value<'_>> {
+        let prepared = {
+            let raw = unsafe {
+                hermes__Runtime__PrepareJavaScript(
+                    self.raw,
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    url.as_ptr() as *const c_char,
+                    url.len(),
+                )
+            };
+            error::check_error(self.raw)?;
+            if raw.is_null() {
+                return Err(Error::RuntimeError("failed to prepare bytecode".into()));
+            }
+            PreparedJavaScript { raw }
+        };
+        self.evaluate_prepared_javascript(&prepared)
+    }
+
     /// Evaluate a previously prepared script.
     pub fn evaluate_prepared_javascript(&self, prepared: &PreparedJavaScript) -> Result<Value<'_>> {
         let raw = unsafe { hermes__Runtime__EvaluatePreparedJavaScript(self.raw, prepared.raw) };

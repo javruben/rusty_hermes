@@ -534,6 +534,13 @@ fn prepared_javascript() {
 }
 
 #[test]
+fn eval_bytes_source() {
+    let rt = Runtime::new().unwrap();
+    let result = rt.eval_bytes(b"1 + 2", "bytes.js").unwrap();
+    assert_eq!(result.as_number(), Some(3.0));
+}
+
+#[test]
 fn create_value_from_json() {
     let rt = Runtime::new().unwrap();
     let val = rt
