@@ -234,12 +234,50 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(&host_build_dir).unwrap();
     std::fs::create_dir_all(&host_install_dir).unwrap();
 
+    // 1054 android fix: when cross-compiling for Android, the calling
+    // environment (scripts/setup-android-env.sh) exports CMAKE_TOOLCHAIN_FILE
+    // (the NDK android.toolchain.cmake wrapper) plus CC_/CXX_/AR_ android
+    // target vars and a Ninja generator pin. A bare `cmake` child inherits all
+    // of that, so the HOST hermesc tool would be cross-compiled for
+    // aarch64-linux-android and fail ("Unable to find ICU"). hermesc must run
+    // on the build host, so scrub every cross/toolchain var from the host
+    // cmake invocations and also wipe a previously-poisoned CMakeCache so a
+    // re-run after a failed Android attempt reconfigures cleanly for the host.
+    let _ = std::fs::remove_file(host_build_dir.join("CMakeCache.txt"));
+    let _ = std::fs::remove_dir_all(host_build_dir.join("CMakeFiles"));
+
+    // env vars that must NOT leak into the host hermesc build
+    let cross_env_keys: Vec<String> = std::env::vars()
+        .map(|(k, _)| k)
+        .filter(|k| {
+            k == "CMAKE_TOOLCHAIN_FILE"
+                || k == "CMAKE_GENERATOR"
+                || k == "CMAKE_MAKE_PROGRAM"
+                || k == "CMAKE_C_COMPILER"
+                || k == "CMAKE_CXX_COMPILER"
+                || k.contains("_aarch64_linux_android")
+                || k.contains("AARCH64_LINUX_ANDROID")
+                || k.contains("_x86_64_linux_android")
+                || k.contains("X86_64_LINUX_ANDROID")
+                || k.starts_with("ANDROID_")
+        })
+        .collect();
+    let scrub = |cmd: &mut std::process::Command| {
+        for k in &cross_env_keys {
+            cmd.env_remove(k);
+        }
+    };
+
     // Configure for host — only build hermesc
-    let status = std::process::Command::new("cmake")
+    let mut cfg = std::process::Command::new("cmake");
+    scrub(&mut cfg);
+    let status = cfg
         .current_dir(&host_build_dir)
         .args([
             hermes_src.to_str().unwrap(),
             "-G", "Ninja",
+            // Defensively blank the toolchain file in case anything cached it.
+            "-DCMAKE_TOOLCHAIN_FILE=",
             "-DCMAKE_BUILD_TYPE=Release",
             &format!("-DCMAKE_INSTALL_PREFIX={}", host_install_dir.display()),
             "-DHERMES_BUILD_SHARED_JSI=OFF",
@@ -252,7 +290,9 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
     assert!(status.success(), "cmake configure for host hermesc failed");
 
     // Build hermesc (and shermes if available)
-    let status = std::process::Command::new("cmake")
+    let mut build_cmd = std::process::Command::new("cmake");
+    scrub(&mut build_cmd);
+    let status = build_cmd
         .args([
             "--build", host_build_dir.to_str().unwrap(),
             "--target", "hermesc",
@@ -264,7 +304,9 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
     assert!(status.success(), "cmake build hermesc failed");
 
     // Try to build shermes (may not exist in all Hermes versions)
-    let _ = std::process::Command::new("cmake")
+    let mut shermes_cmd = std::process::Command::new("cmake");
+    scrub(&mut shermes_cmd);
+    let _ = shermes_cmd
         .args([
             "--build", host_build_dir.to_str().unwrap(),
             "--target", "shermes",
