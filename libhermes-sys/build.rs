@@ -231,6 +231,21 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
         return import_cmake;
     }
 
+    // The install marker (import_cmake) is absent, so we must (re)build
+    // hermesc. Any pre-existing host_build_dir here is stale: a partial/failed
+    // configure from a previous run, or — crucially — a build dir carried in
+    // when the rust/target cache was preserved or seeded from a DIFFERENT
+    // worktree. CMakeCache.txt bakes in the absolute path of the directory
+    // where it was first created; reconfiguring over a moved/copied cache makes
+    // CMake abort ("current CMakeCache.txt directory is different than the
+    // directory where CMakeCache.txt was created"), which poisons the
+    // CheckAtomic try-compile and fails the whole iOS cross-compile with the
+    // misleading "Host compiler appears to require libatomic, but cannot find
+    // it" error. Wipe it so the configure below is always hermetic and
+    // deterministic regardless of any preserved/seeded target cache. (1054.)
+    if host_build_dir.exists() {
+        std::fs::remove_dir_all(&host_build_dir).unwrap();
+    }
     std::fs::create_dir_all(&host_build_dir).unwrap();
     std::fs::create_dir_all(&host_install_dir).unwrap();
 
