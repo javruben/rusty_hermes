@@ -249,9 +249,24 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(&host_build_dir).unwrap();
     std::fs::create_dir_all(&host_install_dir).unwrap();
 
+    // 1047 device-FFI fix v3: resolve the macOS host SDK path so the host
+    // hermesc build targets macOS (not the ambient iOS SDKROOT) while Boost's
+    // cmake bitness math still has a valid SDK to read.
+    let macos_sdk = std::process::Command::new("xcrun")
+        .args(["--show-sdk-path", "--sdk", "macosx"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .expect("xcrun --show-sdk-path --sdk macosx failed for host hermesc");
+
     // Configure for host — only build hermesc
     let status = std::process::Command::new("cmake")
         .current_dir(&host_build_dir)
+        .env_remove("IPHONEOS_DEPLOYMENT_TARGET")
+        .env("SDKROOT", &macos_sdk)
+        .env("MACOSX_DEPLOYMENT_TARGET", "13.0")
         .args([
             hermes_src.to_str().unwrap(),
             "-G", "Ninja",
@@ -261,6 +276,13 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
             "-DBUILD_SHARED_LIBS=OFF",
             "-DHERMES_BUILD_APPLE_FRAMEWORK=OFF",
             "-DHERMES_ENABLE_EH_RTTI=ON",
+            // 1047 device-FFI fix: force HOST macOS SDK/arch so the ambient
+            // iOS SDKROOT (set by setup-ios-env.sh during the Step-6 cross
+            // build) does not make the host bytecode compiler target iOS and
+            // fail linking macOS CoreFoundation. Explicit CMAKE_OSX_SYSROOT
+            // overrides the env SDKROOT.
+            "-DCMAKE_OSX_SYSROOT=macosx",
+            "-DCMAKE_OSX_ARCHITECTURES=arm64",
         ])
         .status()
         .expect("Failed to run cmake for host hermesc");
@@ -268,6 +290,9 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
 
     // Build hermesc (and shermes if available)
     let status = std::process::Command::new("cmake")
+        .env_remove("IPHONEOS_DEPLOYMENT_TARGET")
+        .env("SDKROOT", &macos_sdk)
+        .env("MACOSX_DEPLOYMENT_TARGET", "13.0")
         .args([
             "--build", host_build_dir.to_str().unwrap(),
             "--target", "hermesc",
