@@ -249,25 +249,91 @@ fn build_host_hermesc(hermes_src: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(&host_build_dir).unwrap();
     std::fs::create_dir_all(&host_install_dir).unwrap();
 
+    // 1047 device-FFI fix v3: resolve the macOS host SDK path so the host
+    // hermesc build targets macOS (not the ambient iOS SDKROOT) while Boost's
+    // cmake bitness math still has a valid SDK to read.
+    //
+    // 1806 (2026-07-30): this MUST be gated on the HOST being macOS. As written
+    // it ran unconditionally, and `build_host_hermesc` is called on every path
+    // — including the `aarch64-linux-android` cross build. On a Linux build host
+    // there is no `xcrun`, so the `.expect()` below panicked and Android failed
+    // on EVERY 4-hourly release run:
+    //
+    //     thread 'main' panicked at libhermes-sys/build.rs:262:
+    //     xcrun --show-sdk-path --sdk macosx failed for host hermesc
+    //
+    // i.e. a fix authored for iOS-on-Mac broke Android-on-Linux. Per the note at
+    // the top of this file, `cfg!(target_os)` in a build script reports the HOST,
+    // which is exactly the question being asked here.
+    //
+    // Do NOT "fix" this by deleting the macOS handling — that only inverts the
+    // breakage (Android builds, iOS cross-build regresses to the ambient-iOS-
+    // SDKROOT failure this block exists to prevent). Gate it, keep both.
+    let is_macos_host = cfg!(target_os = "macos");
+    let macos_sdk: Option<String> = if is_macos_host {
+        Some(
+            std::process::Command::new("xcrun")
+                .args(["--show-sdk-path", "--sdk", "macosx"])
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                // Still fatal ON A MAC: a Mac with no macOS SDK cannot build the
+                // host bytecode compiler, and failing loud beats a silent
+                // mistarget.
+                .expect("xcrun --show-sdk-path --sdk macosx failed for host hermesc"),
+        )
+    } else {
+        // Linux/other host: build host hermesc with the native toolchain. There
+        // is no Apple SDK to point at and none is needed.
+        None
+    };
+
     // Configure for host — only build hermesc
-    let status = std::process::Command::new("cmake")
-        .current_dir(&host_build_dir)
-        .args([
-            hermes_src.to_str().unwrap(),
-            "-G", "Ninja",
-            "-DCMAKE_BUILD_TYPE=Release",
-            &format!("-DCMAKE_INSTALL_PREFIX={}", host_install_dir.display()),
-            "-DHERMES_BUILD_SHARED_JSI=OFF",
-            "-DBUILD_SHARED_LIBS=OFF",
-            "-DHERMES_BUILD_APPLE_FRAMEWORK=OFF",
-            "-DHERMES_ENABLE_EH_RTTI=ON",
-        ])
+    let mut configure = std::process::Command::new("cmake");
+    configure.current_dir(&host_build_dir);
+    if let Some(sdk) = macos_sdk.as_deref() {
+        configure
+            .env_remove("IPHONEOS_DEPLOYMENT_TARGET")
+            .env("SDKROOT", sdk)
+            .env("MACOSX_DEPLOYMENT_TARGET", "13.0");
+    }
+    let mut configure_args: Vec<String> = vec![
+        hermes_src.to_str().unwrap().to_string(),
+        "-G".to_string(),
+        "Ninja".to_string(),
+        "-DCMAKE_BUILD_TYPE=Release".to_string(),
+        format!("-DCMAKE_INSTALL_PREFIX={}", host_install_dir.display()),
+        "-DHERMES_BUILD_SHARED_JSI=OFF".to_string(),
+        "-DBUILD_SHARED_LIBS=OFF".to_string(),
+        "-DHERMES_BUILD_APPLE_FRAMEWORK=OFF".to_string(),
+        "-DHERMES_ENABLE_EH_RTTI=ON".to_string(),
+    ];
+    if is_macos_host {
+        // 1047 device-FFI fix: force HOST macOS SDK/arch so the ambient
+        // iOS SDKROOT (set by setup-ios-env.sh during the Step-6 cross
+        // build) does not make the host bytecode compiler target iOS and
+        // fail linking macOS CoreFoundation. Explicit CMAKE_OSX_SYSROOT
+        // overrides the env SDKROOT.
+        configure_args.push("-DCMAKE_OSX_SYSROOT=macosx".to_string());
+        configure_args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_string());
+    }
+    let status = configure
+        .args(&configure_args)
         .status()
         .expect("Failed to run cmake for host hermesc");
     assert!(status.success(), "cmake configure for host hermesc failed");
 
     // Build hermesc (and shermes if available)
-    let status = std::process::Command::new("cmake")
+    let mut build = std::process::Command::new("cmake");
+    if let Some(sdk) = macos_sdk.as_deref() {
+        build
+            .env_remove("IPHONEOS_DEPLOYMENT_TARGET")
+            .env("SDKROOT", sdk)
+            .env("MACOSX_DEPLOYMENT_TARGET", "13.0");
+    }
+    let status = build
         .args([
             "--build", host_build_dir.to_str().unwrap(),
             "--target", "hermesc",
